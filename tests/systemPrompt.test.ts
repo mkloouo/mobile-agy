@@ -11,7 +11,7 @@ describe('buildInitialSessionPrompt', () => {
         const result = buildInitialSessionPrompt('Build a simple REST endpoint');
         expect(result).toContain(DEFAULT_MOBILE_SYSTEM_PROMPT);
         expect(result).toContain('[User Request]:\nBuild a simple REST endpoint');
-        expect(result).toContain('No Markdown Tables: Telegram mobile screens are narrow');
+        expect(result).toContain('Markdown Tables: Telegram renders tables as fixed-width text');
         expect(result).toContain('Extensive Content & Markdown Files');
         expect(result).toContain('ALWAYS accompany it with a concise general gist');
         expect(result).toContain('File & Media Delivery');

@@ -93,6 +93,63 @@ describe('deliverTurnResponse', () => {
         });
     });
 
+    it('sends GFM tables as native rich table blocks', async () => {
+        const mockSendMessage = vi.fn().mockResolvedValue({ message_id: 1 });
+        const mockSendRichMessage = vi.fn().mockResolvedValue({ message_id: 2 });
+        const bot = { api: { sendMessage: mockSendMessage, sendRichMessage: mockSendRichMessage } };
+
+        await deliverTurnResponse(
+            bot,
+            100,
+            200,
+            ['Avant', '', '| Service | Port |', '| --- | ---: |', '| API | 3000 |', '', 'Après'].join('\n')
+        );
+
+        expect(mockSendRichMessage).toHaveBeenCalledTimes(1);
+        const [chatId, richMessage, options] = mockSendRichMessage.mock.calls[0];
+        expect(chatId).toBe(100);
+        expect(options).toEqual({ message_thread_id: 200 });
+        expect(richMessage).toEqual({
+            blocks: [
+                {
+                    type: 'table',
+                    is_bordered: true,
+                    cells: [
+                        [
+                            { text: 'Service', is_header: true, align: 'left', valign: 'top' },
+                            { text: 'Port', is_header: true, align: 'right', valign: 'top' },
+                        ],
+                        [
+                            { text: 'API', align: 'left', valign: 'top' },
+                            { text: '3000', align: 'right', valign: 'top' },
+                        ],
+                    ],
+                },
+            ],
+        });
+        expect(mockSendMessage).toHaveBeenCalledTimes(2);
+    });
+
+    it('falls back to monospace when native rich table delivery fails', async () => {
+        const mockSendMessage = vi.fn().mockResolvedValue({ message_id: 1 });
+        const mockSendRichMessage = vi.fn().mockRejectedValue(new Error('Bad Request: table too wide'));
+        const bot = { api: { sendMessage: mockSendMessage, sendRichMessage: mockSendRichMessage } };
+
+        await deliverTurnResponse(
+            bot,
+            100,
+            undefined,
+            ['| A | B |', '| --- | --- |', '| 1 | 2 |'].join('\n')
+        );
+
+        expect(mockSendRichMessage).toHaveBeenCalledTimes(1);
+        expect(mockSendMessage).toHaveBeenCalledTimes(1);
+        const [, text, options] = mockSendMessage.mock.calls[0];
+        expect(text).toContain('<pre>');
+        expect(text).toContain('A | B');
+        expect(options).toEqual({ parse_mode: 'HTML', message_thread_id: undefined });
+    });
+
     it('retries on Telegram 429 rate limit and succeeds', async () => {
         const mockSendMessage = vi.fn()
             .mockRejectedValueOnce({

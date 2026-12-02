@@ -14,6 +14,7 @@ import {
 } from '../utils/telegramFormatter';
 import { logger } from '../utils/logger';
 import { formatDuration } from '../utils/dateFormatter';
+import { buildAlignedTableText, splitMarkdownTables, toNativeTableBlock } from '../utils/telegramTables';
 import { extractFilesToSend, deliverFiles } from './fileDelivery';
 
 export interface ProgressStatusOptions {
@@ -148,6 +149,118 @@ async function sendWithRetry(
     }
 }
 
+async function sendRichWithRetry(
+    bot: any,
+    chatId: number,
+    richMessage: any,
+    options: any,
+    maxRetries = 3
+): Promise<void> {
+    for (let attempt = 0; attempt <= maxRetries; attempt++) {
+        try {
+            await bot.api.sendRichMessage(chatId, richMessage, options);
+            return;
+        } catch (err: any) {
+            const retryAfter = err?.parameters?.retry_after;
+            if (retryAfter && attempt < maxRetries) {
+                const waitSec = Math.min(retryAfter, 15);
+                logger.warn(`[Bot] Rate-limited (429) on sendRichMessage, waiting ${waitSec}s (attempt ${attempt + 1}/${maxRetries})`);
+                await new Promise((r) => setTimeout(r, waitSec * 1000));
+                continue;
+            }
+            throw err;
+        }
+    }
+}
+
+async function sendHtmlChunks(
+    bot: any,
+    chatId: number,
+    threadId: number | undefined,
+    formatted: string
+): Promise<void> {
+    const chunks = splitTelegramHtml(formatted);
+    for (let i = 0; i < chunks.length; i++) {
+        const chunk = chunks[i];
+        if (i > 0) {
+            // Prevent rapid-fire Telegram message bursts between chunks
+            await new Promise((r) => setTimeout(r, 250));
+        }
+
+        try {
+            await sendWithRetry(bot, chatId, chunk, {
+                parse_mode: 'HTML',
+                message_thread_id: threadId,
+            });
+        } catch (replyErr: any) {
+            logger.warn(`[Bot] HTML delivery failed on sendMessage (${replyErr.message}), falling back to plain text`);
+            try {
+                await sendWithRetry(
+                    bot,
+                    chatId,
+                    decodeHtmlEntities(chunk.replace(/<[^>]+>/g, '')).slice(0, 4000),
+                    { message_thread_id: threadId }
+                );
+            } catch (fallbackErr: any) {
+                logger.error('[Bot] Plain text fallback also failed:', fallbackErr);
+            }
+        }
+    }
+}
+
+async function sendTable(
+    bot: any,
+    chatId: number,
+    threadId: number | undefined,
+    table: Parameters<typeof toNativeTableBlock>[0]
+): Promise<void> {
+    const columnCount = Math.max(1, ...table.rows.map((row) => row.length));
+
+    // Telegram rejects overly wide rich tables; keep a monospace fallback.
+    if (columnCount <= 20) {
+        try {
+            await sendRichWithRetry(
+                bot,
+                chatId,
+                { blocks: [toNativeTableBlock(table)] },
+                { message_thread_id: threadId }
+            );
+            return;
+        } catch (err: any) {
+            logger.warn(`[Bot] Rich table delivery failed (${err.message}), falling back to monospace`);
+        }
+    }
+
+    await sendHtmlChunks(
+        bot,
+        chatId,
+        threadId,
+        `<pre>${escapeHtml(buildAlignedTableText(table))}</pre>`
+    );
+}
+
+async function deliverMarkdownResponse(
+    bot: any,
+    chatId: number,
+    threadId: number | undefined,
+    markdown: string
+): Promise<void> {
+    const segments = splitMarkdownTables(markdown);
+
+    for (let i = 0; i < segments.length; i++) {
+        if (i > 0) {
+            await new Promise((r) => setTimeout(r, 250));
+        }
+
+        const segment = segments[i];
+        if (segment.type === 'table') {
+            await sendTable(bot, chatId, threadId, segment.table);
+        } else if (segment.content.trim()) {
+            await sendHtmlChunks(bot, chatId, threadId, formatForTelegram(segment.content));
+        }
+    }
+}
+
 export function isActualTurnError(status?: string, rawResponse?: string): boolean {
     const resp = (rawResponse || '').trim();
     if (status !== 'ERROR') return false;
@@ -177,36 +290,14 @@ export async function deliverTurnResponse(
     if (!cleanResponse && !errorMessage && files.length === 0) return;
 
     if (cleanResponse || errorMessage) {
-        const formatted = isError
-            ? `❌ <b>Error:</b>\n${escapeHtml(cleanResponse || errorMessage || 'Antigravity execution failed.')}`
-            : formatForTelegram(cleanResponse);
+        if (!isError && cleanResponse) {
+            await deliverMarkdownResponse(bot, chatId, threadId, cleanResponse);
+        } else {
+            const formatted = isError
+                ? `❌ <b>Error:</b>\n${escapeHtml(cleanResponse || errorMessage || 'Antigravity execution failed.')}`
+                : formatForTelegram(cleanResponse);
 
-        const chunks = splitTelegramHtml(formatted);
-        for (let i = 0; i < chunks.length; i++) {
-            const chunk = chunks[i];
-            if (i > 0) {
-                // Prevent rapid-fire Telegram message bursts between chunks
-                await new Promise((r) => setTimeout(r, 250));
-            }
-
-            try {
-                await sendWithRetry(bot, chatId, chunk, {
-                    parse_mode: 'HTML',
-                    message_thread_id: threadId,
-                });
-            } catch (replyErr: any) {
-                logger.warn(`[Bot] HTML delivery failed on sendMessage (${replyErr.message}), falling back to plain text`);
-                try {
-                    await sendWithRetry(
-                        bot,
-                        chatId,
-                        decodeHtmlEntities(chunk.replace(/<[^>]+>/g, '')).slice(0, 4000),
-                        { message_thread_id: threadId }
-                    );
-                } catch (fallbackErr: any) {
-                    logger.error('[Bot] Plain text fallback also failed:', fallbackErr);
-                }
-            }
+            await sendHtmlChunks(bot, chatId, threadId, formatted);
         }
     }
 

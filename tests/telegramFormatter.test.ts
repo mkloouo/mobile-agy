@@ -87,6 +87,62 @@ describe('telegramFormatter', () => {
         });
     });
 
+    describe('tables', () => {
+        it('converts markdown tables into an aligned preformatted block', () => {
+            const md = [
+                '| Name | Age | City |',
+                '| --- | ---: | :---: |',
+                '| Alice | 30 | Paris |',
+                '| Bob | 7 | Lyon |',
+            ].join('\n');
+
+            const formatted = formatForTelegram(md);
+
+            expect(formatted.startsWith('<pre>')).toBe(true);
+            expect(formatted.endsWith('</pre>')).toBe(true);
+            expect(formatted).toContain('Name  | Age | City');
+            expect(formatted).toContain('Alice |  30 | Paris');
+            expect(formatted).toContain('Bob   |   7 | Lyon');
+        });
+
+        it('keeps escaped pipes and inline formatting inside table cells', () => {
+            const md = [
+                '| Champ | Valeur |',
+                '| --- | --- |',
+                '| `a|b` | **ok** |',
+                '| x \\| y | *fin* |',
+            ].join('\n');
+
+            const formatted = formatForTelegram(md);
+
+            expect(formatted).toContain('a|b');
+            expect(formatted).toContain('x | y');
+            expect(formatted).toContain('ok');
+            expect(formatted).toContain('fin');
+            expect(formatted).not.toContain('<b>ok</b>');
+            expect(formatted).not.toContain('<i>fin</i>');
+        });
+
+        it('escapes HTML inside table cells', () => {
+            const md = [
+                '| A | B |',
+                '| --- | --- |',
+                '| <script> | x & y |',
+            ].join('\n');
+
+            const formatted = formatForTelegram(md);
+
+            expect(formatted).toContain('&lt;script&gt;');
+            expect(formatted).toContain('x &amp; y');
+        });
+
+        it('does not convert tables inside code blocks or ordinary piped prose', () => {
+            const code = '```md\n| A | B |\n| --- | --- |\n| 1 | 2 |\n```';
+            expect(formatForTelegram(code)).not.toContain('<pre>| A | B |');
+            expect(formatForTelegram('a | b is just text')).toBe('a | b is just text');
+        });
+    });
+
     describe('formatForTelegram', () => {
         it('converts markdown code blocks to HTML pre/code tags', () => {
             const md = '```ts\nconst x = 1;\n```';

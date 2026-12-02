@@ -1,4 +1,5 @@
 import { escapeHtml } from './htmlSanitizer';
+import { buildAlignedTableText, parseTableAt } from './telegramTables';
 
 export * from './htmlSanitizer';
 export * from './toolDescriber';
@@ -163,6 +164,18 @@ export function formatForTelegram(markdown: string): string {
         if (inCodeBlock) {
             result.push(escapeHtml(line));
             continue;
+        }
+
+        // GFM tables collapse in Telegram's proportional font. Detect a header +
+        // delimiter pair and render the whole table as an aligned <pre> block.
+        // Delivery uses native rich tables first; this is the safe fallback.
+        if (!inBlockquote) {
+            const parsed = parseTableAt(lines, i);
+            if (parsed) {
+                result.push(`<pre>${escapeHtml(buildAlignedTableText(parsed.table))}</pre>`);
+                i = parsed.endIndex - 1;
+                continue;
+            }
         }
 
         // Headers: # Title -> <b>Title</b>

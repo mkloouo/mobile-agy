@@ -166,7 +166,7 @@ describe('executeTurnWithStatus pinning and queue progression', () => {
 
         // agy received prompt with system context
         expect(sentPrompt).toContain('[System Context — Mobile Telegram Client]');
-        expect(sentPrompt).toContain('No Markdown Tables');
+        expect(sentPrompt).toContain('Markdown Tables: Telegram renders tables as fixed-width text');
         expect(sentPrompt).toContain('[User Request]:\nFresh turn prompt');
 
         // Status message quote in Telegram only contains the clean user prompt
